@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PathNova | Full-Screen Command Center</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+    /* ... existing styles ... */
+    
+    /* 🌐 Expanded Grid */
+    .grid-bg { 
+        background-size: 80px 80px; /* Larger grid for larger layout */
+    }
+
+    /* 🗺️ Map Container - Fixed at 100% of the viewport */
+    #map-container {
+        position: relative;
+        width: 100%;
+        height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    /* 🧭 The SVG - Set to 16:9 Aspect Ratio (1920x1080 logic) */
+    #route-svg {
+        width: 90vw;
+        height: 80vh;
+        filter: drop-shadow(0 0 20px rgba(34, 211, 238, 0.2));
+    }
+
+    /* 🔵 Larger Node Markers */
+    .node-marker { fill: #22d3ee; r: 15; }
+    .node-label { 
+        fill: #64748b; 
+        font-size: 24px; 
+        font-weight: 900; 
+        text-transform: uppercase; 
+        letter-spacing: 2px;
+    }
+
+    /* 🚀 Ultra-Thick Path */
+    #main-path {
+        stroke-width: 18; /* Increased thickness for desktop visibility */
+    }
+</style>
+</head>
+<body class="h-screen w-screen flex grid-bg">
+
+    <aside class="absolute top-6 left-6 w-96 glass rounded-[32px] p-8 flex flex-col gap-8 z-50 shadow-2xl">
+        <div class="flex items-center gap-4">
+            <div class="p-3 bg-cyan-500/20 rounded-2xl">
+                <i data-lucide="navigation-2" class="text-cyan-400 w-8 h-8"></i>
+            </div>
+            <div>
+                <h1 class="text-3xl font-bold tracking-tight">PathNova<span class="text-cyan-400">.</span></h1>
+                <p class="text-[10px] text-slate-500 font-mono tracking-widest uppercase">AI-Dynamic Routing System</p>
+            </div>
+        </div>
+
+        <div class="space-y-4">
+            <label class="text-xs uppercase tracking-[0.2em] text-cyan-500/50 font-black">Destination Input</label>
+            <select id="dest-picker" class="w-full bg-slate-900/50 border border-slate-700 p-5 rounded-2xl outline-none focus:border-cyan-400 transition-all text-lg font-bold">
+                <option value="" disabled selected>Select Target...</option>
+                <option value="Library">Central Library</option>
+                <option value="Lab_101">Tech Lab 101</option>
+                <option value="Canteen">Student Canteen</option>
+            </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+            <div class="glass p-5 rounded-3xl">
+                <p class="text-[10px] text-slate-500 uppercase font-black mb-1">Travel Time</p>
+                <h2 id="eta" class="text-4xl font-black text-cyan-400">--</h2>
+            </div>
+            <div id="crowd-card" class="p-5 rounded-3xl border border-slate-800 bg-slate-900/30 flex flex-col justify-center">
+                <p id="crowd-status" class="text-xs font-bold text-slate-500 text-center">SCANNING...</p>
+            </div>
+        </div>
+
+        <div class="bg-black/20 p-4 rounded-2xl border border-white/5">
+            <div class="flex justify-between text-[10px] font-mono text-slate-500">
+                <span>YOLO_MODEL: ACTIVE</span>
+                <span>FPS: 30</span>
+            </div>
+        </div>
+    </aside>
+
+    <main id="map-container">
+        <svg id="route-svg" viewBox="0 0 2000 1000" preserveAspectRatio="xMidYMid meet">
+            <g id="map-layer">
+                <text x="200" y="850" class="node-label">Entrance</text>
+                <circle cx="200" cy="800" r="15" class="node-marker" />
+
+                <text x="1750" y="150" class="node-label">Library</text>
+                <circle cx="1800" cy="200" r="15" class="node-marker" />
+            
+                <text x="950" y="550" class="node-label">Hallway</text>
+                <circle cx="1000" cy="500" r="15" class="node-marker" />
+
+                <path id="main-path" d=""></path>
+            </g>
+        </svg>
+    </main>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+        import { getFirestore, doc, onSnapshot, setDoc } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+
+        // 🛑 PASTE YOUR CONFIG HERE
+        const firebaseConfig = {
+            apiKey: "YOUR_API_KEY",
+            authDomain: "pathnova-8c4aa.firebaseapp.com",
+            projectId: "pathnova-8c4aa",
+            storageBucket: "pathnova-8c4aa.appspot.com",
+            messagingSenderId: "SENDER_ID",
+            appId: "APP_ID"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        lucide.createIcons();
+
+        const pathEl = document.getElementById('main-path');
+        const etaEl = document.getElementById('eta');
+        const crowdCard = document.getElementById('crowd-card');
+        const crowdText = document.getElementById('crowd-status');
+
+        const startNode = new URLSearchParams(window.location.search).get('start') || "Entrance";
+
+        document.getElementById('dest-picker').onchange = async (e) => {
+            await setDoc(doc(db, "system", "requests"), { 
+                target_destination: e.target.value, 
+                start_node: startNode,
+                timestamp: new Date() 
+            }, { merge: true });
+        };
+
+        onSnapshot(doc(db, "system", "navigation"), (snap) => {
+            if (!snap.exists()) return;
+            const data = snap.data();
+            const coords = data.route_coordinates || [];
+            if (coords.length < 2) { pathEl.setAttribute('d', ''); return; }
+
+            let d = `M ${coords[0].x} ${coords[0].y}`;
+            for (let i = 1; i < coords.length; i++) {
+                d += ` L ${coords[i].x} ${coords[i].y}`;
+            }
+            pathEl.setAttribute('d', d);
+            etaEl.innerText = `${Math.ceil(data.route_cost || 0)}M`;
+        });
+
+        onSnapshot(doc(db, "campus_map", "Canteen"), (snap) => {
+            if (!snap.exists()) return;
+            const status = snap.data().status;
+            if (status === "Red") {
+                crowdCard.className = "p-5 rounded-3xl border border-red-500/50 bg-red-500/10 flex flex-col justify-center animate-pulse";
+                crowdText.innerText = "CROWD ALERT";
+                crowdText.className = "text-xs font-black text-red-500 text-center";
+            } else {
+                crowdCard.className = "p-5 rounded-3xl border border-emerald-500/50 bg-emerald-500/10 flex flex-col justify-center";
+                crowdText.innerText = "PATH CLEAR";
+                crowdText.className = "text-xs font-black text-emerald-500 text-center";
+            }
+        });
+    </script>
+</body>
+</html>
